@@ -2,10 +2,16 @@
 
 `std::sync::atomic` between processes instead of between threads.
 
-`orbit-atomic` keeps 64-bit values in one fleet-shared table in shared
-memory. A process gets an `Orbital<T>`, a handle with the operations of an
-atomic: `load`, `store`, `swap`, `compare_exchange` and the `fetch_*` family.
-It reaches a value in one of two ways:
+`orbit-atomic` provides typed 64-bit atomic values for shared memory.
+
+| Type | Role | Memory and addressing |
+| --- | --- | --- |
+| `Orbitals` | Opens the fleet's table of values. | Orbit manages the table. |
+| `Orbital<T>` | Handle to one value in that table. | Open by name or `OrbitalId`. The handle keeps its table mapping alive. |
+| `OrbitalStorage<T>` | One atomic value stored inline in host-owned memory. | The host supplies its location and keeps it alive. Each process borrows it from its own mapping. |
+
+`Orbital<T>` provides `load`, `store`, `swap`, `compare_exchange` and the
+`fetch_*` operations. There are two ways to reach a table-backed value:
 
 - **By name.** Every process that declares the same name holds the same
   value. This is the way for a value with a fixed identity, such as a
@@ -14,9 +20,9 @@ It reaches a value in one of two ways:
   to any other process of the fleet, in a message or a page, and whoever
   opens it holds the same value.
 
-Either way nothing is copied and nothing is sent between processes. A handle
-can also park until the value changes, as C++ `atomic::wait` does, and a
-write in one process wakes a waiter in another.
+Both resolve to direct access to the same shared value. A handle can also
+park until the value changes, as C++ `atomic::wait` does, and a write in one
+process wakes a waiter in another.
 
 Applications normally use it through the
 [Orbitive](https://github.com/iadev09/orbitive) facade as `orbitive::atomic`,
@@ -36,10 +42,30 @@ orbital! {
 let fleet = Arc::new(Fleet::join("example", 1)?);
 let orbitals = Orbitals::new(fleet)?;
 
-// In any process of the fleet; the first one installs the initial value.
+// Open the declaration once and keep the handle.
 let hits = Hits::open(&orbitals)?;
 hits.fetch_add(1);                         // the Orbital itself: no lookup
 # Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+## Storage supplied by the host
+
+Use `OrbitalStorage<T>` when the host already owns a shared memory region
+and knows where the value belongs. The host initializes the value once
+with `new` before other processes can access it, then keeps that memory
+mapped while they borrow it. Access uses the location supplied by the host
+and needs no fleet, directory or table ID.
+
+Storage has the size and alignment of one `AtomicU64`. `load` works for every
+supported type. `fetch_add` is available for `i64` and `u64`. The host supplies
+any wait and wake mechanism.
+
+```rust
+use orbit_atomic::OrbitalStorage;
+
+let hits = OrbitalStorage::new(0_u64);
+assert_eq!(hits.fetch_add(1), 0);
+assert_eq!(hits.load(), 1);
 ```
 
 ## Declaring a value by name
@@ -180,7 +206,7 @@ wake. A hot writer with a waiter parked at all times therefore pays a system
 call per write; park once per process and fan out locally when many readers
 in one process watch one value.
 
-## Lifetime
+## Table lifetime
 
 A value lives as long as the table. There is no release: nothing gives one
 value back, and dropping a handle changes nothing. A slot allocated with

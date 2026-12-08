@@ -9,6 +9,43 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use crate::table::{Slot, Table};
 use crate::{OrbitalId, Primitive, Result};
 
+/// A single typed orbital in memory owned by its host.
+///
+/// Construct it once before publishing the memory to other processes.
+/// Each process borrows the same initialized value from its own mapping.
+/// The host owns that mapping and any wait or wake protocol.
+/// Its size and alignment are those of `AtomicU64`.
+#[repr(transparent)]
+pub struct OrbitalStorage<T: Primitive> {
+    value: AtomicU64,
+    _type: PhantomData<T>,
+}
+
+impl<T: Primitive> OrbitalStorage<T> {
+    pub fn new(initial: T) -> Self {
+        Self { value: AtomicU64::new(initial.into_word()), _type: PhantomData }
+    }
+
+    #[inline]
+    pub fn load(&self) -> T {
+        load_value(&self.value)
+    }
+}
+
+#[inline]
+fn load_value<T: Primitive>(word: &AtomicU64) -> T {
+    T::from_word(word.load(Ordering::Acquire))
+}
+
+#[inline]
+fn fetch_add_integer<T: Primitive>(
+    word: &AtomicU64,
+    value: T,
+) -> T {
+    // Wrapping addition has the same bits for signed and unsigned integers.
+    T::from_word(word.fetch_add(value.into_word(), Ordering::SeqCst))
+}
+
 /// One shared value, typed. Cheap to clone; every clone, and every handle
 /// any process opens from the same id, is the same 64 bits.
 ///
@@ -84,7 +121,7 @@ impl<T: Primitive> Orbital<T> {
 
     #[inline]
     pub fn load(&self) -> T {
-        T::from_word(self.slot().value.load(Ordering::Acquire))
+        load_value(&self.slot().value)
     }
 
     #[inline]
@@ -190,6 +227,17 @@ impl<T: Primitive> Orbital<T> {
 
 macro_rules! integer {
     ($type:ty, $atomic:ty) => {
+        impl OrbitalStorage<$type> {
+            /// Add, wrapping on overflow, and return the previous value.
+            #[inline]
+            pub fn fetch_add(
+                &self,
+                value: $type,
+            ) -> $type {
+                fetch_add_integer(&self.value, value)
+            }
+        }
+
         impl Orbital<$type> {
             #[inline]
             fn integer<R>(
@@ -209,7 +257,7 @@ macro_rules! integer {
                 &self,
                 value: $type,
             ) -> $type {
-                self.integer(|word| word.fetch_add(value, Ordering::SeqCst))
+                self.write(|word| fetch_add_integer(word, value))
             }
 
             /// Subtract, wrapping on overflow, and return the previous

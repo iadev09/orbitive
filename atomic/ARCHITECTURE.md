@@ -2,14 +2,13 @@
 
 Maintainer record. The public contract is in `README.md`.
 
-## Lifetime: nothing is reused
+## Table-backed values
 
-A value lives as long as its table's shared memory. There is no release, no
-slot reuse, no slot generation, no lease, no per-process owner row and no
-kernel hold. A handle is a pointer to its slot, the id, and an `Arc` of the
-table (the SHM mapping, or the in-memory slot array). That `Arc` is the only
-thing that keeps the pointer valid, and it is enough because a slot never
-changes meaning within an epoch.
+`Orbitals` opens the table. Each `Orbital<T>` holds a pointer to one slot, an
+`OrbitalId`, and an `Arc<Table>`. The id addresses the slot within its table
+and epoch. The `Arc` keeps the mapping or heap array alive. A value lives
+as long as the table's shared memory, with no per-value release, reuse,
+lease, or ownership row. The slot retains its meaning within an epoch.
 
 Consequences that must stay true:
 
@@ -22,6 +21,20 @@ Consequences that must stay true:
   detects this; the owner's boot order is the guarantee.
 - Names do not change this. The directory is read only by `declare`,
   `find` and `reset_all`; `open` by id and the value path never touch it.
+
+## Host-owned storage
+
+`OrbitalStorage<T>` is a transparent wrapper around one `AtomicU64`. The
+host reserves memory with the storage type's size and alignment and
+initializes it once with `new` before any peer can access it. Each peer
+borrows the same initialized storage from its own mapping. The host keeps
+the mapping alive while those borrows exist and reinitializes it only
+when users are quiescent.
+
+The host determines the location and type of each value. `OrbitalStorage::load`
+and integer `fetch_add` use the same atomic value operations as `Orbital<T>`.
+The fleet table holds its own slot metadata and wake state. A host that needs
+waiting supplies its own protocol.
 
 ## Layout
 

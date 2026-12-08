@@ -39,7 +39,7 @@ pub use id::{Kind, OrbitalId, Primitive};
 #[doc(hidden)]
 pub use names::assert_declared_name;
 pub use names::{ATOMIC_NAME_MAX, ATOMIC_NAMES_KIND, Lifetime};
-pub use orbital::Orbital;
+pub use orbital::{Orbital, OrbitalStorage};
 pub use table::{ATOMIC_CAPACITY, ATOMIC_KIND};
 
 use names::Resolved;
